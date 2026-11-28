@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#f6f7fb"><meta name="description" content="휴대폰 컵 사진을 예로, Gaussian Splatting이 2D 사진에서 3D 장면을 복원하는 원리를 그림과 함께 정리합니다."><title>사진으로 3D 만들기: Gaussian Splatting 쉽게 이해하기 — ME to AI</title>
+<style>
+:root{--ink:#18233d;--muted:#67738a;--paper:#f6f7fb;--line:#e5e9f1;--blue:#3d63e8;--cyan:#5ce1d2;--max:760px}
+*{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink);font-family:Inter,"Pretendard","Noto Sans KR",sans-serif;line-height:1.8;word-break:keep-all}a{color:var(--blue)}
+.topbar{width:min(1160px,calc(100% - 48px));margin:auto;height:82px;display:flex;align-items:center;justify-content:space-between}.brand{display:flex;align-items:center;gap:12px;font-weight:800;color:var(--ink);text-decoration:none}.brand-mark{width:38px;height:38px;border-radius:13px;background:var(--ink);color:white;display:flex;align-items:center;justify-content:center;font-size:13px}.brand-mark i{color:var(--cyan);font-style:normal}.back{font-size:13px;color:#5d6880;text-decoration:none}
+article{width:min(var(--max),calc(100% - 40px));margin:24px auto 80px;background:white;border:1px solid var(--line);border-radius:22px;padding:clamp(24px,5vw,56px)}
+.tag{font-size:11px;font-weight:800;color:var(--blue);letter-spacing:.12em}h1{font-size:clamp(28px,4.4vw,40px);line-height:1.3;letter-spacing:-.04em;margin:12px 0 8px}.meta{color:var(--muted);font-size:13px;margin-bottom:28px}
+h2{font-size:23px;letter-spacing:-.03em;margin:52px 0 12px;padding-top:8px;border-top:1px solid var(--line)}h3{font-size:18px;margin:32px 0 8px}p,li{font-size:16px}li{margin:4px 0}
+figure{margin:24px 0}figure img{width:100%;height:auto;border:1px solid var(--line);border-radius:14px;display:block}figcaption{color:var(--muted);font-size:13px;margin-top:8px;text-align:center}
+.table-wrap{overflow-x:auto;margin:18px 0}table{border-collapse:collapse;width:100%;font-size:14px}th,td{border:1px solid var(--line);padding:9px 11px;text-align:left;vertical-align:top}th{background:var(--paper)}
+.formula{background:var(--paper);border-radius:12px;padding:14px 18px;font-family:"Times New Roman",serif;font-size:19px;text-align:center;margin:18px 0}
+footer{width:min(var(--max),calc(100% - 40px));margin:0 auto 48px;color:var(--muted);font-size:13px}
+</style></head><body>
+<header class="topbar"><a class="brand" href="../../"><span class="brand-mark">ME<i>.</i>AI</span><span>ME to AI</span></a><a class="back" href="../../#notes">← 노트 목록</a></header>
+<article>
+<div class="tag">3D VISION / GAUSSIAN SPLATTING</div>
+<h1>사진으로 3D 만들기: Gaussian Splatting 쉽게 이해하기</h1>
+<div class="meta">2026년 11월 28일</div>
+
+<h2 style="border-top:0;margin-top:24px">한눈에 보기: 컵 사진이 3D가 되기까지</h2>
+<p>출발점은 휴대폰으로 찍은 아이스티 컵 사진입니다. 이런 사진 여러 장에서 카메라 위치를 계산하고, 반투명 타원체 입자를 수만 번 고쳐 가며 컵의 3D 장면을 복원하는 것이 Gaussian Splatting(GS)입니다.</p>
+<figure><img src="img/cup-photo.jpg" alt="휴대폰으로 찍은 아이스티 컵 사진" loading="lazy"><figcaption>출발점: 휴대폰으로 찍은 컵 사진 한 장. GS에는 이런 사진이 여러 각도에서 필요합니다.</figcaption></figure>
+<p>아래 그림은 사진에서 3D까지의 전체 흐름입니다. 각 단계는 뒤의 “학습 6단계”에서 자세히 설명합니다.</p>
+<figure><img src="img/fig1-gs-steps.png" alt="컵 예시로 본 GS 학습 1~6단계: point cloud, 입자 배치, 렌더링, 사진과 비교, 입자 수정, 반복 후 완성" loading="lazy"><figcaption>그림 1 · 컵 예시로 본 GS 학습 1~6단계</figcaption></figure>
+<p>점선 컵 윤곽은 실제 컵의 형태로, 학습은 이를 모른 채 시작해 6단계에서 입자들이 채운 모양으로만 드러납니다.</p>
+
+<h2>왜 Gaussian Splatting인가</h2>
+<p>GS가 많이 쓰이는 이유는 사진처럼 사실적인 결과를 실시간으로 볼 수 있고, 만드는 데도 비교적 빠르기 때문입니다.</p>
+<div class="table-wrap"><table>
+<tr><th>방법</th><th>방식</th><th>강점</th><th>약점</th></tr>
+<tr><td>포토그래메트리</td><td>사진으로 mesh와 텍스처 생성</td><td>편집·프린팅·게임 엔진에 바로 사용</td><td>투명·반사 물체, 가는 구조에서 깨짐</td></tr>
+<tr><td>NeRF</td><td>신경망이 장면을 표현</td><td>매우 사실적</td><td>학습과 렌더링이 느림</td></tr>
+<tr><td>LiDAR·깊이 센서</td><td>거리를 직접 측정</td><td>형상과 치수가 정확</td><td>색·질감의 사실감이 낮음</td></tr>
+<tr><td>Gaussian Splatting</td><td>반투명 타원체 수백만 개로 표현</td><td>실시간 + NeRF급 사실감</td><td>mesh가 아니라 프린팅·CAD에 부적합, 용량 큼</td></tr>
+</table></div>
+<p>GS의 장점을 정리하면 네 가지입니다 (2023년 원 논문 기준).</p>
+<ol>
+<li><strong>실시간 렌더링</strong>: 신경망 없이 타원체를 화면에 바로 그려서 빠릅니다.</li>
+<li><strong>NeRF급 사실감</strong>: 반사, 반투명, 가는 구조를 mesh보다 자연스럽게 표현합니다.</li>
+<li><strong>빠른 학습</strong>: 같은 품질 기준에서 NeRF보다 학습이 크게 짧습니다.</li>
+<li><strong>편집 가능</strong>: 입자가 실제로 공간에 놓여 있어 자르기·이동·합성이 쉽습니다.</li>
+</ol>
+<p>목적이 “보여주기”(가상투어, 제품 뷰어)라면 GS가, “치수·제작”(프린팅, 설계)이라면 mesh 방식이나 LiDAR가 더 적합합니다.</p>
+
+<h2>Mesh와 GS: surface와 cloud</h2>
+<p>둘 다 3D 좌표를 가지지만, mesh는 “두께 없는 평면 조각을 이어 만든 surface”이고 GS는 “부피를 가진 흐릿한 타원체를 겹쳐 쌓은 cloud”입니다.</p>
+<figure><img src="img/fig2-mesh-vs-gs.png" alt="같은 컵을 mesh(삼각형을 이은 surface)와 GS(흐릿한 타원체 cloud)로 표현한 비교 그림" loading="lazy"><figcaption>그림 2 · 같은 컵을 mesh와 GS로 표현한 모습</figcaption></figure>
+<div class="table-wrap"><table>
+<tr><th></th><th>Mesh</th><th>GS</th></tr>
+<tr><td>기본 단위</td><td>평평한 2D 삼각형</td><td>흐릿한 3D 타원체(가우시안)</td></tr>
+<tr><td>좌표의 의미</td><td>표면 위의 꼭짓점</td><td>타원체의 중심 (표면 근처)</td></tr>
+<tr><td>연결 정보</td><td>있음 (어느 세 점이 면을 이루는지)</td><td>없음 (point cloud에 가까움)</td></tr>
+<tr><td>프린팅·CAD</td><td>바로 사용</td><td>표면을 추정해 변환해야 함</td></tr>
+</table></div>
+<p>GS를 mesh로 바꾸려면 깊이 융합 + 마칭 큐브나, SuGaR·Gaussian Opacity Fields 같은 표면 정렬형 변형을 씁니다. 2D Gaussian Splatting은 처음부터 납작한 원반을 써서 표면을 더 쉽게 뽑습니다. 떠다니는 잡음과 “형상 대신 색으로 그려진” 디테일 때문에 변환하면 품질이 떨어지기 쉽습니다.</p>
+
+<h2>가우시안 분포와 입자 하나의 정보</h2>
+<p>가우시안 분포(정규분포)는 가운데가 가장 높고 양옆으로 갈수록 부드럽게 줄어드는 종 모양의 분포입니다.</p>
+<div class="formula"><i>f</i>(<i>x</i>) ∝ exp( −(<i>x</i> − <i>μ</i>)<sup>2</sup> / 2<i>σ</i><sup>2</sup> )</div>
+<ul>
+<li><strong>평균(μ)</strong>: 종의 꼭대기 위치, 즉 중심</li>
+<li><strong>표준편차(σ)</strong>: 퍼진 정도. 작으면 뾰족하고 크면 넓적함</li>
+</ul>
+<p>3차원으로 확장하면 평균은 중심 좌표 (x, y, z)가 되고, 표준편차는 방향별 퍼짐과 기울기를 담은 공분산 행렬이 됩니다. 그 결과 늘어나고 회전한 “흐릿한 타원체”가 됩니다.</p>
+<p>입자 하나 안에서 <strong>색은 하나</strong>이고, 중심에서 바깥으로 갈수록 줄어드는 것은 <strong>불투명도</strong>입니다. 가장자리가 옅어 보이는 것은 투명해져서 뒤의 색과 섞이기 때문입니다.</p>
+<p>원래 3DGS 구현 기준으로 입자 하나는 숫자 59개를 가집니다.</p>
+<div class="table-wrap"><table>
+<tr><th>정보</th><th>숫자 개수</th><th>의미</th></tr>
+<tr><td>위치</td><td>3</td><td>중심 좌표 (x, y, z)</td></tr>
+<tr><td>크기</td><td>3</td><td>세 축 방향으로 퍼진 정도</td></tr>
+<tr><td>회전</td><td>4</td><td>기울어진 방향 (쿼터니언)</td></tr>
+<tr><td>불투명도</td><td>1</td><td>중심에서의 진하기</td></tr>
+<tr><td>기본 색</td><td>3</td><td>RGB (구면 조화 0차)</td></tr>
+<tr><td>방향별 색 변화</td><td>45</td><td>보는 각도에 따른 색 (1~3차 15개 × RGB)</td></tr>
+</table></div>
+<p>형상 정보는 위치·크기·회전 10개뿐이고, 대부분은 반사광 같은 “보는 방향에 따른 색”에 쓰입니다. 숫자 하나가 4바이트이므로 입자 하나는 약 236바이트, 100만 개면 약 236MB입니다.</p>
+
+<h2>렌더링이란</h2>
+<p>렌더링은 3D 장면과 카메라 위치를 입력받아 2D 이미지 한 장을 계산해 내는 과정, 즉 가상 카메라로 “사진을 찍는” 일입니다.</p>
+<ul>
+<li><strong>사전적 정의</strong>: render는 원래 “주다, 전달하다, ~한 상태로 만들다”라는 뜻입니다. 컴퓨터 그래픽스에서는 “모델을 화면이나 다른 매체에 표시되는 형태로 변환하는 것”을 뜻합니다 (<a href="https://www.onelook.com/?w=render">Wiktionary</a>).</li>
+<li><strong>그래픽스 정의</strong>: 형상, 재질, 조명, 시점을 고려해 3D 장면 기술로부터 2D 이미지를 생성하는 계산 과정입니다 (<a href="https://technav.ieee.org/topic/rendering-computer-graphics/">IEEE</a>).</li>
+<li><strong>넓은 의미</strong>: 웹페이지 렌더링, 영상 렌더링처럼 “데이터를 보거나 들을 수 있는 결과물로 바꾸는 계산” 전반에도 씁니다.</li>
+</ul>
+<p>렌더링 방식은 크게 두 가지입니다. <strong>래스터화</strong>는 3D 요소를 화면에 투영해 픽셀을 칠하므로 빠르고, <strong>레이 트레이싱</strong>은 픽셀마다 광선을 쏴서 사실적이지만 느립니다. GS는 래스터화 쪽입니다.</p>
+<p>GS 렌더링은 다섯 단계로 이루어집니다.</p>
+<ol>
+<li><strong>보이지 않는 입자 버리기</strong>: 카메라 시야 밖 입자를 제외합니다.</li>
+<li><strong>투영(splatting)</strong>: 3D 타원체를 화면에 눌러 찍으면 2D 타원이 됩니다. 이름의 유래입니다.</li>
+<li><strong>색 결정</strong>: 바라보는 방향으로 구면 조화 계수를 계산해 색을 정합니다.</li>
+<li><strong>타일 나누기와 정렬</strong>: 화면을 16×16 픽셀 타일로 나누고, 카메라에서 가까운 순서로 정렬합니다.</li>
+<li><strong>알파 블렌딩</strong>: 앞의 입자부터 “색 × 불투명도”를 누적하고, 누적 불투명도가 거의 1이 되면 멈춥니다.</li>
+</ol>
+
+<h2>2D 사진에서 3D를 얻는 원리</h2>
+<p>GS는 2D를 3D로 “직접” 바꾸지 않습니다. 3D를 추측하고, 2D로 렌더링해서, 사진과 맞춰 보는 과정을 반복합니다.</p>
+<ul>
+<li><strong>3D → 2D(렌더링)</strong>는 계산 방법이 명확합니다. 3D가 주어지면 사진은 하나로 정해집니다.</li>
+<li><strong>2D → 3D(복원)</strong>는 답이 하나로 정해지지 않습니다. 사진 한 장에는 깊이 정보가 없어, 같은 사진을 만드는 3D가 무수히 많습니다.</li>
+</ul>
+<p>그래서 쉬운 방향(렌더링)을 이용해 어려운 방향(복원)을 풉니다. 이를 역문제(inverse problem)를 최적화로 푸는 방식, 또는 “합성을 통한 분석(analysis by synthesis)”이라고 부릅니다.</p>
+<p>조각가가 정면·측면 사진을 보며 점토를 깎는 것과 비슷합니다. 조각을 사진과 같은 각도에서 보고, 다른 부분을 고치고, 다시 보는 것을 반복합니다. 비교할 각도가 적으면 “그 각도에서만 맞는” 엉뚱한 3D도 통과하므로, 사진 5장이 부족한 이유가 여기서 나옵니다.</p>
+<p>완성 후에도 화면은 2D이므로 렌더링이 필요합니다. 이때는 사진에 없던 새 각도에서 렌더링하고, 이것이 “3D를 얻었다”는 것의 실질적인 의미입니다.</p>
+
+<h2>학습 6단계: 컵으로 따라가기</h2>
+<p>GS 학습은 카메라 위치를 구한 뒤, “렌더링 → 사진과 비교 → 수정”을 약 3만 번 반복하는 구조입니다. 단계별 그림은 맨 위 그림 1에 있고, 아래 설명은 원 논문과 공식 코드의 기본 설정 기준입니다.</p>
+<ol>
+<li><strong>카메라 위치와 point cloud (SfM, 예: COLMAP)</strong>: 사진마다 특징점을 찾아 매칭하고, 삼각측량으로 3D 위치를 구한 뒤 번들 조정으로 오차를 줄입니다. 결과는 카메라별 위치·방향·초점거리와, 색이 있는 sparse point cloud입니다.</li>
+<li><strong>입자 배치 (초기화)</strong>: 점 하나마다 가우시안을 놓습니다. 위치와 색은 점에서, 크기는 가장 가까운 이웃 3개까지의 평균 거리에서 정하고, 회전 없음·불투명도 0.1에서 시작합니다.</li>
+<li><strong>렌더링</strong>: 매 반복마다 사진 한 장을 무작위로 골라, 그 사진의 카메라 시점에서 렌더링합니다.</li>
+<li><strong>사진과 비교</strong>: 렌더링 결과와 실제 사진의 차이를 손실로 계산합니다. L1은 색 차이를, D-SSIM은 구조·질감 차이를 봅니다.</li>
+<li><strong>입자 수정</strong>: 경사하강법(Adam)으로 모든 입자의 값을 조정합니다. 500회부터 1만5천 회까지 100회마다 개수도 조절합니다.
+<ul>
+<li><strong>복제</strong>: 작은 입자인데 위치 기울기가 크면 하나 더 만듭니다.</li>
+<li><strong>분할</strong>: 큰 입자인데 위치 기울기가 크면 작은 입자 2개로 쪼갭니다.</li>
+<li><strong>제거</strong>: 불투명도가 거의 0이거나 너무 커진 입자를 지웁니다.</li>
+<li><strong>불투명도 초기화</strong>: 3천 회마다 불투명도를 낮춰, 필요 없는 입자(떠다니는 잡음)가 제거되게 합니다.</li>
+</ul></li>
+<li><strong>반복 후 완성</strong>: 3~5단계를 보통 3만 회 반복합니다. 방향별 색은 1천 회마다 한 차수씩 늘려, 단색부터 반사광까지 순서대로 맞춥니다. 끝나면 입자는 수십만~수백만 개로 늘어나 있습니다.</li>
+</ol>
+<p>사진 5장으로는 1단계에서 카메라 위치가 틀어지기 쉽고, 6단계에서는 “그 몇 장에만 맞는” 3D가 남기 쉽습니다.</p>
+
+<h2>용어 바로 쓰기와 촬영 팁</h2>
+<p>“2D 이미지를 GS로 렌더링해서 3D 이미지를 얻었다”는 정확한 표현이 아닙니다. 렌더링은 3D → 2D이고, 결과물은 “이미지”가 아니라 “3D 장면”이기 때문입니다.</p>
+<ul>
+<li>“여러 장의 2D 사진으로부터 GS를 이용해 <strong>3D 장면을 복원(재구성)했다</strong>.”</li>
+<li>“2D 사진과 <strong>렌더링 결과를 비교하는 방식으로</strong> 3D 장면을 최적화했다.”</li>
+<li>“복원한 3D 장면을 <strong>새로운 시점에서 렌더링해</strong> 2D 이미지를 얻었다.”</li>
+</ul>
+<p>만약에 컵 이미지로 3D 장면을 복원하기 위해서는 다음과 같이 하는 것을 추천합니다.</p>
+<ul>
+<li>컵을 테이블 같은 고정된 곳에 둡니다.</li>
+<li>천천히 한 바퀴 돌며 동영상(20~60초)이나 20~40장을 찍고, 높이를 2~3단계로 바꿉니다.</li>
+<li>사진끼리 많이 겹치게(약 60% 이상) 찍습니다.</li>
+<li>주변에 사람이 움직이지 않고, 배경에 무늬가 있는 곳이 유리합니다.</li>
+</ul>
+<p>한계도 있습니다. GS 결과물은 mesh가 아니라서 3D 프린팅이나 CAD에 바로 쓰기 어렵고, mesh로 변환하면 표면을 추정하는 과정에서 품질이 떨어집니다. 찍히지 않은 각도도 복원하지 못합니다.</p>
+
+<h3>참고자료</h3>
+<ul>
+<li>Kerbl et al., “3D Gaussian Splatting for Real-Time Radiance Field Rendering”, SIGGRAPH 2023</li>
+<li><a href="https://technav.ieee.org/topic/rendering-computer-graphics/">IEEE TechNav: Rendering (computer graphics)</a></li>
+<li><a href="https://en.wikipedia.org/wiki/Rendering_(computer_graphics)">Wikipedia: Rendering (computer graphics)</a></li>
+<li><a href="https://www.onelook.com/?w=render">Wiktionary: render</a></li>
+</ul>
+</article>
+<footer><strong>ME to AI</strong> · ME by Training, AI by Practice. · <a href="../../#notes">노트 목록으로</a></footer>
+</body></html>
